@@ -317,19 +317,28 @@ var P = (function(){
     p.forEach(function(x){if(x.n)ns.push(x.v);else if(!letter)letter=x.v});
     return {letter:letter,ns:ns};
   }
+  /* month as spoken first (1-2 digits), then year (2) + serial (5-6) */
+  function brgSegs(ns){
+    if(ns.length===3)return ns;                       // spoken as 3 groups: keep exactly (year may be 1 digit, e.g. T-6-5-228605)
+    if(ns.length>=2&&ns[0].length<=2&&+ns[0]>=1&&+ns[0]<=12){
+      var rest=ns.slice(1).join('');if(rest.length>=7&&rest.length<=8)return [ns[0],rest.slice(0,2),rest.slice(2)];
+    }
+    return splitBearingDigits(ns.join(''));
+  }
   function brg(t,alias){
     var b=brgParts(t,alias);if(!b.letter&&!b.ns.length)return null;
-    var segs=b.ns;
-    if(b.ns.length!==3){var sp=splitBearingDigits(b.ns.join(''));if(sp)segs=sp}
+    var segs=brgSegs(b.ns)||b.ns;
     return [b.letter].concat(segs).filter(Boolean).join('-');
   }
-  function brgComplete(t,alias){
-    if(endsOpen(t))return false;
-    var b=brgParts(t,alias);if(!b.letter)return false;
-    var D=b.ns.join('');if(D.length<8)return false;
-    if(b.ns.length===3)return b.ns[2].length>=5;
-    return !!splitBearingDigits(D);
+  /* 'full' = serial has 6 digits (cannot grow), 'maybe' = valid with 5-digit serial (a 6th may still come), 'partial' */
+  function brgState(t,alias){
+    if(endsOpen(t))return 'partial';
+    var b=brgParts(t,alias);if(!b.letter)return 'partial';
+    var sg=brgSegs(b.ns);if(!sg)return 'partial';
+    var sl=sg[2].length;
+    return sl>=6?'full':(sl===5?'maybe':'partial');
   }
+  function brgComplete(t,alias){return brgState(t,alias)==='full'}
   function axleParts(t,alias){
     var p=parts(t,alias),make='',yr='',rest=[];
     p.forEach(function(x){
@@ -369,7 +378,7 @@ var P = (function(){
     });
     return o;
   }
-  return {endsOpen:endsOpen,prep:prep,toks:toks,nums:nums,parts:parts,disc:disc,discComplete:discComplete,brg:brg,brgComplete:brgComplete,axle:axle,axleComplete:axleComplete,ok:ok,numFor:numFor,gaugeMerge:gaugeMerge};
+  return {endsOpen:endsOpen,prep:prep,toks:toks,nums:nums,parts:parts,disc:disc,discComplete:discComplete,brg:brg,brgComplete:brgComplete,brgState:brgState,axle:axle,axleComplete:axleComplete,ok:ok,numFor:numFor,gaugeMerge:gaugeMerge};
 })();
 </script>
 <script>
@@ -751,7 +760,7 @@ function complete(t){
   if(f.t==='axle')return P.axleComplete(t,ALIAS);
   return false;
 }
-function needsMore(t){var f=curField();return !CMDARG.test(P.prep(t))&&mode==='field'&&f&&(f.t==='brg'||f.t==='disc'||f.t==='axle')}
+function needsMore(t){var f=curField();if(CMDARG.test(P.prep(t))||mode!=='field'||!f)return false;if(f.t==='brg')return P.brgState(t,ALIAS)==='partial';return f.t==='disc'||f.t==='axle'}
 function commitBuf(){clearTimeout(bufT);bufT=null;var t=buf;buf='';if(t)handle(t)}
 function onSpeech(text){
   var s=P.prep(text);if(!s)return;
@@ -760,6 +769,8 @@ function onSpeech(text){
     handle(text);return;
   }
   if(buf&&(CMDARG.test(s)||(CMDARG.test(P.prep(buf))&&!/^[\d.]/.test(s)&&!/^(point|dot)\b/.test(s))))commitBuf();
+  var cf=curField();
+  if(buf&&cf&&cf.t==='brg'&&P.brgState(buf,ALIAS)==='maybe'&&/^[a-z]/.test(s))commitBuf();
   buf=(buf?buf+' ':'')+text.trim();
   $('heard').innerHTML=esc(buf)+' <span class="p">…</span>';
   clearTimeout(bufT);
