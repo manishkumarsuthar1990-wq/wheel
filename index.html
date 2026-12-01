@@ -169,35 +169,61 @@ textarea{width:100%;min-height:90px;margin-top:6px}
 <script id="parser">
 /* ---------- speech text → tokens / values (pure functions, no DOM) ---------- */
 var P = (function(){
-  var ONES={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19};
+  var ONES={zero:0,oh:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19};
   var TENS={twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
-  var LET={tea:'t',tee:'t',bee:'b',be:'b',see:'c',sea:'c',dee:'d',gee:'g',jay:'j',kay:'k',el:'l',em:'m',en:'n',pee:'p',are:'r',ar:'r',es:'s',vee:'v',why:'y',ex:'x',zed:'z',zee:'z',double:''};
-  var FILL={make:1,year:1,mould:1,mold:1,number:1,no:1,side:1,disc:1,disk:1,bearing:1,axle:1,is:1,the:1,and:1,dash:0,hyphen:1};
-  function isW(w){return w in ONES||w in TENS||w==='hundred'||w==='thousand'}
+  var MULT={hundred:100,thousand:1000,lakh:100000,lakhs:100000,lac:100000,lacs:100000,crore:10000000};
+  var LET={tea:'t',tee:'t',bee:'b',be:'b',see:'c',sea:'c',dee:'d',gee:'g',jay:'j',kay:'k',el:'l',em:'m',en:'n',pee:'p',are:'r',ar:'r',es:'s',vee:'v',why:'y',ex:'x',zed:'z',zee:'z'};
+  var SOUND_DIGIT={'for':'4','to':'2','too':'2','ate':'8','won':'1'};
+  var FILL={make:1,year:1,mould:1,mold:1,number:1,no:1,side:1,disc:1,disk:1,bearing:1,axle:1,is:1,the:1,dash:1,hyphen:1,serial:1};
+  var BUILTIN_ALIAS={wap:'WAP',wapp:'WAP',wab:'WAP',web:'WAP',vaap:'WAP',vap:'WAP',wop:'WAP',whap:'WAP',wi:'WI',we:'WI',rwf:'RWF'};
+  function isW(w){return w in ONES||w in TENS}
   function prep(t){
-    return String(t||'').toLowerCase()
-      .replace(/(\d),(\d)/g,'$1$2')
+    var s=String(t||'').toLowerCase()
+      .replace(/(\d),(?=\d)/g,'$1')
       .replace(/\.(?!\d)/g,' ')
       .replace(/[,;:\/\-_'"!?()]+/g,' ')
       .replace(/([a-z])(\d)/g,'$1 $2').replace(/(\d)([a-z])/g,'$1 $2')
+      .replace(/\bbefore\b/g,'b 4')
       .replace(/\s+/g,' ').trim();
+    // double zero → 00, triple five → 555
+    s=s.replace(/\b(double|triple) (zero|oh|one|two|three|four|five|six|seven|eight|nine|\d)\b/g,function(_,k,d){
+      var dg=/\d/.test(d)?d:String(ONES[d]);return k==='double'?dg+dg:dg+dg+dg});
+    return s;
   }
   function run2num(ws){
-    if(ws.length>1 && ws.every(function(w){return w in ONES && ONES[w]<10}))
+    if(ws.length>1 && ws.every(function(w){return ONES[w]<10}))
       return ws.map(function(w){return ONES[w]}).join('');
-    var total=0,cur=0;
-    ws.forEach(function(w){
-      if(w in ONES) cur+=ONES[w]; else if(w in TENS) cur+=TENS[w];
-      else if(w==='hundred') cur=(cur||1)*100; else if(w==='thousand'){total+=(cur||1)*1000;cur=0}
-    });
-    return String(total+cur);
+    var cur=0;ws.forEach(function(w){cur+=(w in ONES)?ONES[w]:TENS[w]});return String(cur);
+  }
+  /* combine "2 lakh 15 thousand 6 hundred 10" → 215610 */
+  function combine(items){
+    var out=[],i=0;
+    while(i<items.length){
+      var it=items[i],nx=items[i+1];
+      if((it.n&&nx&&nx.m)||it.m){
+        var total=0,cur=0,limit=Infinity,big=Infinity,expect=true,j=i,ok=false;
+        while(j<items.length){
+          var x=items[j];
+          if(x.n){var v=+x.v;if(!expect||v>=limit||/\./.test(x.v)||/^0\d/.test(x.v))break;cur+=v;expect=false;j++;continue}
+          if(x.m){
+            if(x.m===100){cur=(cur||1)*100;limit=100}
+            else{if(x.m>=big)break;total+=(cur||1)*x.m;cur=0;big=x.m;limit=x.m}
+            expect=true;ok=true;j++;continue}
+          break;
+        }
+        if(ok){out.push({n:true,v:String(total+cur)});i=j;continue}
+      }
+      if(it.m){i++;continue}
+      out.push(it);i++;
+    }
+    return out;
   }
   /* returns [{n:true,v:'1601.2'} | {n:false,v:'wap'}] */
   function toks(t){
     var w=prep(t).split(' ').filter(Boolean), out=[], i=0;
     while(i<w.length){
       if(isW(w[i])){var r=[];while(i<w.length&&isW(w[i]))r.push(w[i++]);
-        if(r.length>1&&r.every(function(x){return x in ONES&&ONES[x]<10})){out.push({n:true,v:run2num(r)});continue}
+        if(r.length>1&&r.every(function(x){return ONES[x]<10})){out.push({n:true,v:run2num(r)});continue}
         var grp=[];
         r.forEach(function(x){
           var last=grp[grp.length-1];
@@ -207,9 +233,11 @@ var P = (function(){
         });
         if(grp.length)out.push({n:true,v:run2num(grp)});
         continue}
+      if(w[i] in MULT){out.push({m:MULT[w[i]]});i++;continue}
       if(/^\d*\.?\d+$/.test(w[i])){out.push({n:true,v:w[i]});i++;continue}
       out.push({n:false,v:w[i]});i++;
     }
+    out=combine(out);
     var o2=[];
     for(var k=0;k<out.length;k++){
       var a=out[k];
@@ -219,52 +247,107 @@ var P = (function(){
       if(a.n&&/^\.\d+$/.test(a.v)&&o2.length&&o2[o2.length-1].n){var q=o2.pop();o2.push({n:true,v:q.v+a.v});continue}
       o2.push(a);
     }
-    return o2;
+    // leading zeros said separately: "0 0 8" → 008
+    var o3=[];
+    o2.forEach(function(a){var l=o3[o3.length-1];if(a.n&&l&&l.n&&/^0+$/.test(l.v)&&/^\d+$/.test(a.v))l.v=l.v+a.v;else o3.push({n:a.n,v:a.v})});
+    return o3;
   }
   function nums(t){return toks(t).filter(function(x){return x.n}).map(function(x){return x.v})}
   /* alternating alpha/number parts for code fields; joins spelled letters */
   function parts(t,alias){
     var tk=toks(t), out=[];
-    tk.forEach(function(x){
-      if(x.n){out.push({n:true,v:x.v});return}
-      var w=x.v; if(FILL[w]) return;
-      if(w in LET) w=LET[w]; if(!w) return;
-      var last=out[out.length-1];
-      if(last&&!last.n) last.v+=w; else out.push({n:false,v:w});
-    });
-    out.forEach(function(p){ if(!p.n){var k=p.v.toLowerCase(); p.v=(alias&&alias[k])||p.v.toUpperCase()} });
+    for(var i=0;i<tk.length;i++){
+      var x=tk[i];
+      if(x.n){out.push({n:true,v:x.v});continue}
+      var w=x.v,prev=out[out.length-1],next=tk[i+1];
+      if(w in SOUND_DIGIT&&prev&&next){out.push({n:true,v:SOUND_DIGIT[w]});continue}
+      if(w==='and'){if(prev&&prev.n&&next&&next.n)out.push({n:false,v:'n'});continue}
+      if(FILL[w])continue;
+      if(w in LET)w=LET[w];
+      if(prev&&!prev.n&&(prev.v.length===1||w.length===1))prev.v+=w; else out.push({n:false,v:w});
+    }
+    out.forEach(function(p){ if(!p.n){var k=p.v.toLowerCase(); p.v=(alias&&alias[k])||BUILTIN_ALIAS[k]||p.v.toUpperCase()} });
+    // merge numbers that follow each other in code fields only when one is just zeros (handled in toks)
     return out;
   }
-  function disc(t,partner,alias){
-    var s=prep(t), same=/\b(same|ditto|sem|wahi|vahi)\b/.test(s);
-    var p=parts(t.replace(/\b(same|ditto|sem|wahi|vahi)\b/gi,' '),alias);
+  var OPEN=/\b(lakh|lakhs|lac|lacs|thousand|hundred|crore|point|dot|double|triple)$/;
+  function endsOpen(t){return OPEN.test(prep(t))}
+  function pad3(n){return /^\d{1,2}$/.test(n)?('00'+n).slice(-3):n}
+  var SAME=/\b(same|ditto|sem|wahi|vahi|saim)\b/;
+  function discParts(t,alias){
+    var s=prep(t),same=SAME.test(s);
+    var p=parts(t.replace(/\b(same|ditto|sem|wahi|vahi|saim)\b/gi,' '),alias);
     var make=null,ns=[];
     p.forEach(function(x){ if(x.n) ns.push(x.v); else if(make===null) make=x.v; });
-    /* phone often hears WI as W1 */
-    if(make&&make.length===1&&ns.length>=3&&ns[0]==='1'){make+='I';ns.shift()}
+    if(make&&make.length===1&&ns.length>=3&&ns[0]==='1'){make+='I';ns.shift()}   // W1 → WI
+    return {same:same,make:make,ns:ns};
+  }
+  function disc(t,partner,alias){
+    var d=discParts(t,alias),make=d.make,ns=d.ns;
     if(!ns.length){ return make?{raw:make}:null }
     var r={make:make||'',yr:'',no:''};
-    if(ns.length>=2){r.yr=ns[0];r.no=ns[1]} else r.no=ns[0];
-    if(partner&&!partner.raw){
-      if(!r.make&&(same||ns.length===1||!make)) r.make=partner.make||'';
-      if(!r.yr&&(same||ns.length===1)) r.yr=partner.yr||'';
+    if(ns.length===1&&!d.same&&ns[0].length>=5){             // "2000008" or "01158" said joined
+      var a=ns[0];if(/^(19|20)\d\d/.test(a)&&a.length>=7){r.yr=a.slice(0,4);r.no=a.slice(4)}else{r.yr=a.slice(0,2);r.no=a.slice(2)}
+    } else if(ns.length>=2){r.yr=ns[0];r.no=ns.slice(1).join('')} else r.no=ns[0];
+    if(partner&&!partner.raw&&typeof partner==='object'){
+      if(!r.make&&(d.same||ns.length===1||!make)) r.make=partner.make||'';
+      if(!r.yr&&(d.same||ns.length===1)) r.yr=partner.yr||'';
     }
+    r.no=pad3(r.no);
     return r;
   }
-  function brg(t,alias){
-    var p=parts(t,alias); if(!p.length) return null;
-    return p.map(function(x){return x.v}).join('-');
+  function discComplete(t,alias){
+    if(endsOpen(t))return false;
+    var d=discParts(t,alias),ns=d.ns,last=ns[ns.length-1]||'';
+    if(!ns.length||/^0+$/.test(last))return false;
+    if(d.same)return true;
+    if(!d.make)return false;
+    if(d.make.length===1&&ns[0]==='1')return ns.length>=3;   // W1 07 … wait for mould no
+    return ns.length>=2||(ns.length===1&&ns[0].length>=5);
   }
-  function axle(t,alias){
-    var p=parts(t,alias); if(!p.length) return null;
-    var make='',yr='',rest=[];
+  /* bearing: letter - month - year(2) - serial(5/6) */
+  function splitBearingDigits(D){
+    for(var k=0;k<2;k++){var sl=k?5:6,r=D.length-sl;
+      if(r===3||r===4){var head=D.slice(0,r),m=r===3?head[0]:head.slice(0,2),y=head.slice(-2);
+        if(+m>=1&&+m<=12&&m[0]!=='0')return [m,y,D.slice(-sl)]}}
+    return null;
+  }
+  function brgParts(t,alias){
+    var p=parts(t,alias),letter='',ns=[];
+    p.forEach(function(x){if(x.n)ns.push(x.v);else if(!letter)letter=x.v});
+    return {letter:letter,ns:ns};
+  }
+  function brg(t,alias){
+    var b=brgParts(t,alias);if(!b.letter&&!b.ns.length)return null;
+    var segs=b.ns;
+    if(b.ns.length!==3){var sp=splitBearingDigits(b.ns.join(''));if(sp)segs=sp}
+    return [b.letter].concat(segs).filter(Boolean).join('-');
+  }
+  function brgComplete(t,alias){
+    if(endsOpen(t))return false;
+    var b=brgParts(t,alias);if(!b.letter)return false;
+    var D=b.ns.join('');if(D.length<8)return false;
+    if(b.ns.length===3)return b.ns[2].length>=5;
+    return !!splitBearingDigits(D);
+  }
+  function axleParts(t,alias){
+    var p=parts(t,alias),make='',yr='',rest=[];
     p.forEach(function(x){
       if(!x.n&&!make&&!yr&&!rest.length) make=x.v;
       else if(x.n&&!yr&&!rest.length) yr=x.v;
       else rest.push(x.v);
     });
-    if(!yr&&!rest.length) return {raw:make};
-    return {make:make,yr:yr,no:rest.join('-')};
+    return {make:make,yr:yr,rest:rest};
+  }
+  function axle(t,alias){
+    var a=axleParts(t,alias);if(!a.make&&!a.yr&&!a.rest.length)return null;
+    if(!a.yr&&!a.rest.length) return {raw:a.make};
+    return {make:a.make,yr:a.yr,no:a.rest.join('-')};
+  }
+  function axleComplete(t,alias){
+    if(endsOpen(t))return false;
+    var a=axleParts(t,alias),last=a.rest[a.rest.length-1]||'';
+    return !!(a.make&&a.yr&&/^\d{3,}$/.test(last));
   }
   function ok(t){
     var s=prep(t);
@@ -275,7 +358,6 @@ var P = (function(){
   function numFor(kind,v){
     var x=parseFloat(v); if(isNaN(x)) return null;
     if(kind==='jd'){ if(x>0&&x<1) x=144+x; else if(x>=100&&x<1000&&/^\d+$/.test(String(v))) x=144+x/1000; return Math.round(x*1000)/1000 }
-    if(kind==='gauge'){ return Math.round(x*10)/10 }
     return Math.round(x*10)/10;
   }
   /* "1601 2 1601 1600 8" style: a lone digit after a 4-digit gauge = decimal */
@@ -287,7 +369,7 @@ var P = (function(){
     });
     return o;
   }
-  return {prep:prep,toks:toks,nums:nums,parts:parts,disc:disc,brg:brg,axle:axle,ok:ok,numFor:numFor,gaugeMerge:gaugeMerge};
+  return {endsOpen:endsOpen,prep:prep,toks:toks,nums:nums,parts:parts,disc:disc,discComplete:discComplete,brg:brg,brgComplete:brgComplete,axle:axle,axleComplete:axleComplete,ok:ok,numFor:numFor,gaugeMerge:gaugeMerge};
 })();
 </script>
 <script>
@@ -657,16 +739,16 @@ function complete(t){
   var f=curField(),r=cur();if(!f||!r)return true;
   if(f.t==='ok')return P.ok(t)!=null;
   if(f.t==='num'){
+    if(P.endsOpen(t))return false;
     var L=P.nums(t);if(f.run==='gauge')L=P.gaugeMerge(L);if(!L.length)return false;
     var a=active(),i=a.map(function(x){return x.k}).indexOf(f.k),left=0;
     if(i<0)left=1;else for(var j=i;j<a.length&&a[j].run===f.run;j++)left++;
     if(f.run==='gauge'&&/\.$|point$|dot$/.test(s))return false;
     return L.length>=left;
   }
-  var p=P.parts(t,ALIAS),ns=p.filter(function(x){return x.n}),al=p.filter(function(x){return !x.n});
-  if(f.t==='brg')return al.length>=1&&ns.length>=3&&ns[ns.length-1].v.length>=4;
-  if(f.t==='disc'){if(/\b(same|ditto|sem|wahi|vahi)\b/.test(s))return ns.length>=1;var need=(al.length&&al[0].v.length===1&&ns.length&&ns[0].v==='1')?3:2;return al.length>=1&&ns.length>=need}
-  if(f.t==='axle')return al.length>=1&&ns.length>=2&&ns[ns.length-1].v.length>=3;
+  if(f.t==='brg')return P.brgComplete(t,ALIAS);
+  if(f.t==='disc')return P.discComplete(t,ALIAS);
+  if(f.t==='axle')return P.axleComplete(t,ALIAS);
   return false;
 }
 function needsMore(t){var f=curField();return !CMDARG.test(P.prep(t))&&mode==='field'&&f&&(f.t==='brg'||f.t==='disc'||f.t==='axle')}
