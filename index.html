@@ -129,6 +129,7 @@ textarea{width:100%;min-height:90px;margin-top:6px}
 <div class="cmds">
   <div><b>wagon 22725</b> — set wagon</div>
   <div><b>wheel 2125</b> — open / create a wheel</div>
+  <div><b>change wheel 2126</b> — correct this wheel's number</div>
   <div><b>944</b> — value for the field asked</div>
   <div><b>944 940</b> — fills dia A and B together</div>
   <div><b>1601.2 1601 1600.8</b> — all 3 distance readings</div>
@@ -158,6 +159,7 @@ textarea{width:100%;min-height:90px;margin-top:6px}
 <div class="bar" style="margin-top:10px">
   <label><input type="checkbox" id="sRead"> Speak back each value</label>
   <label><input type="checkbox" id="sBeep"> Beeps</label>
+  <label>Wait after speaking <select id="sHold"><option value="1">1 sec</option><option value="1.5">1.5 sec</option><option value="2.5">2.5 sec</option><option value="4">4 sec</option></select></label>
   <button class="btn" id="sSave">Save</button> <span class="note" id="sMsg"></span>
 </div>
 <p class="note" id="limits"></p>
@@ -322,10 +324,10 @@ function dstr(d){var z=new Date(d);return z.getFullYear()+'-'+String(z.getMonth(
 function today(){return dstr(Date.now())}
 
 var LIM={dia:[0,1000],gauge:[1599,1602],jd:[144.539,144.564]}, ALIAS={};
-var opt=Object.assign({read:true,beep:true,name:'',api:''},ls.get('wv_opt',{}));
+var opt=Object.assign({read:true,beep:true,name:'',api:'',hold:1.5},ls.get('wv_opt',{}));
 var st=Object.assign({groups:PRESET.before.slice(),side:'AB',wagon:''},ls.get('wv_state',{}));
 st.groups=new Set(st.groups);
-var mode='askWagon',curId=null,idx=0,jump=null,pendingWheel=null,suggest=null,prevId=null;
+var skipped={},mode='askWagon',curId=null,idx=0,jump=null,pendingWheel=null,suggest=null,prevId=null,fixFor=null;
 var recs=new Map();
 var queue=ls.get('wv_queue',[]);
 var speaking=false,listening=false,want=false,recog=null,actx=null,wakeLock=null,online=false;
@@ -413,7 +415,7 @@ function show(f,v){
   if(typeof v==='string')return v;
   if(typeof v==='number')return f&&f.lim==='jd'?v.toFixed(3):String(v);
   if(v.raw)return v.raw;
-  if(f&&f.t==='disc')return (v.make||'')+(v.yr?'-'+v.yr:'')+(v.no?', '+v.no:'');
+  if(f&&f.t==='disc'){var mk=(v.make||'')+(v.yr?'-'+v.yr:'');return mk&&v.no?mk+', '+v.no:(mk||v.no||'')}
   if(f&&f.t==='axle')return (v.make||'')+(v.yr?'-'+v.yr:'')+(v.no?' / '+v.no:'');
   return String(v);
 }
@@ -441,9 +443,10 @@ function spoken(f,v){var s=show(f,v);return f&&f.lim==='jd'&&typeof v==='number'
 function msg(t,cls){var m=$('msg');m.textContent=t;m.className='msg'+(cls?' '+cls:'')}
 function prompt(speak){
   var r=cur(),f=curField(),w=(r&&r.wagon)||st.wagon;
-  $('where').textContent=(w?'Wagon '+w:'No wagon')+(r?' · Wheel '+r.wheel:'')+' · '+(st.side==='AB'?'both sides':'side '+st.side);
+  $('where').textContent=(w?'Wagon '+w+' ('+Math.min(4,wagonCount(w))+'/4 wheels)':'No wagon')+(r?' · Wheel '+r.wheel:'')+' · '+(st.side==='AB'?'both sides':'side '+st.side);
   var ask,hint,sp;
-  if(mode==='askWagon'){ask='Wagon number?';hint=pendingWheel?'For wheel '+pendingWheel+'. Say “same” to keep '+(st.wagon||'—'):'Say e.g. “22725”';sp='Wagon number'}
+  if(mode==='askWagon'&&fixFor){ask='Wagon number?';hint='For wheel '+((recs.get(fixFor)||{}).wheel||'')+' — now '+((recs.get(fixFor)||{}).wagon||'—')+'. Say the correct number, or “same”. “back” again = previous wheel';sp='Wagon number'}
+  else if(mode==='askWagon'){ask='Wagon number?';hint=pendingWheel?'For wheel '+pendingWheel+'. Say “same” to keep '+(st.wagon||'—'):'Say e.g. “22725”';sp='Wagon number'}
   else if(mode==='askWheel'){ask='Wheel number?';hint=suggest?'Say a number, or “OK” for '+suggest:'Say e.g. “2125”';sp=suggest?'Wheel number. OK for '+digits(suggest):'Wheel number'}
   else if(f){var v=r&&r.f[f.k];ask=f.l;hint=(f.h||'')+(v!=null?' · now: '+show(f,v):'');sp=f.sh}
   else{ask='Wheel complete';hint='Say “next wheel” or “wheel 2126”';sp=''}
@@ -454,7 +457,7 @@ function prompt(speak){
 function findWheel(n){var best=null,lim=Date.now()-150*864e5;recs.forEach(function(r){if(r.wheel===n&&r.created>lim&&(!best||r.created>best.created))best=r});return best}
 function wagonCount(w){var c=0,lim=Date.now()-45*864e5;recs.forEach(function(r){if(r.wagon===w&&r.created>lim)c++});return c}
 function openRec(r,speak){
-  curId=r.id;jump=null;mode='field';
+  curId=r.id;jump=null;mode='field';skipped={};
   var a=active(),p=-1;for(var i=0;i<a.length;i++)if(r.f[a[i].k]==null){p=i;break}
   idx=p<0?a.length:p;if(r.wagon)st.wagon=r.wagon;
   renderList();prompt(false);
@@ -462,29 +465,40 @@ function openRec(r,speak){
 }
 function createWheel(n){
   var id=today()+'_'+n;
+  if(recs.has(id)&&recs.get(id).wheel!==n)id=id+'_'+Date.now().toString(36);
   if(!recs.has(id)){recs.set(id,{id:id,wheel:n,wagon:st.wagon,date:today(),created:Date.now(),f:{},discRej:'',axleRej:''});enqueue(recs.get(id),{wagon:st.wagon,wheel:n})}
   openRec(recs.get(id),true);good();
 }
 function gotoWheel(n){
-  n=String(n).replace(/\D/g,'');if(!n){bad();return}
+  fixFor=null;n=String(n).replace(/\D/g,'');if(!n){bad();return}
   var r=findWheel(n);if(r){openRec(r,true);good();return}
   if(!st.wagon||wagonCount(st.wagon)>=4){pendingWheel=n;mode='askWagon';curId=null;prompt(true);return}
   createWheel(n);
 }
+function renameWheel(n){
+  var r=cur();if(!r){bad();msg('Open the wrong wheel first (tap it in Recent wheels), then say “change wheel …”','bad');return}
+  var other=findWheel(n);if(other&&other.id!==r.id){bad();msg('Wheel '+n+' already exists — not changed','bad');say('Wheel '+digits(n)+' already exists');return}
+  var old=r.wheel;r.wheel=n;enqueue(r,{wheel:n});good();renderList();
+  msg('Wheel number changed '+old+' → '+n,'ok');prompt(false);say('Wheel number changed to '+digits(n));
+}
 function setWagon(w){
   w=String(w).replace(/\D/g,'');if(!w){bad();return}
   st.wagon=w;persist();
+  if(fixFor&&recs.get(fixFor)){
+    var fx=recs.get(fixFor);fixFor=null;curId=fx.id;
+    if(fx.wagon!==w){fx.wagon=w;enqueue(fx,{wagon:w});msg('Wheel '+fx.wheel+': wagon changed to '+w,'ok')}
+    good();renderList();openRec(fx,false);var ff=curField();say('Wagon '+digits(w)+(ff?'. '+ff.sh:''));return}
   var r=cur();if(r&&!Object.keys(r.f).length&&r.wagon!==w){r.wagon=w;enqueue(r,{wagon:w})}
   good();
   if(pendingWheel){var n=pendingWheel;pendingWheel=null;createWheel(n);return}
-  if(mode==='askWagon'){mode='askWheel';suggest=null}
+  if(mode==='askWagon'){mode='askWheel';if(!suggest)suggest=null}
   prompt(true);
 }
 function advance(fromIdx){
-  jump=null;var r=cur(),a=active(),i=fromIdx+1;
-  while(i<a.length&&r.f[a[i].k]!=null)i++;
-  if(i>=a.length){i=a.length;for(var j=0;j<a.length;j++)if(r.f[a[j].k]==null){i=j;break}}
-  idx=i;if(idx>=a.length){finishWheel();return ''}
+  var wasJump=!!jump;jump=null;var r=cur(),a=active(),i=fromIdx+1;
+  while(i<a.length&&(r.f[a[i].k]!=null||skipped[a[i].k]))i++;
+  if(i>=a.length){i=a.length;for(var j=0;j<a.length;j++)if(r.f[a[j].k]==null&&!skipped[a[j].k]){i=j;break}}
+  idx=i;if(idx>=a.length){if(wasJump){prompt(false);return 'wheel complete'}finishWheel();return ''}
   prompt(false);return a[idx].sh;
 }
 function finishWheel(){
@@ -496,7 +510,11 @@ function finishWheel(){
   done();prevId=r.id;
   var t='Wheel '+r.wheel+' done'+(left?' ('+left+' skipped)':'');
   if(nx){msg(t+' → wheel '+nx.wheel,'ok');openRec(nx,true);return}
-  suggest=String((+r.wheel||0)+1);curId=null;jump=null;mode='askWheel';
+  suggest=String((+r.wheel||0)+1);curId=null;jump=null;
+  if(r.wagon&&wagonCount(r.wagon)>=4){
+    mode='askWagon';pendingWheel=null;msg(t+' · Wagon '+r.wagon+' complete (4 wheels)','ok');renderList();prompt(false);
+    say('Wagon '+digits(r.wagon)+' complete. New wagon number?');return}
+  mode='askWheel';
   msg(t,'ok');renderList();prompt(false);say('Wheel done. Next wheel number? OK for '+digits(suggest));
 }
 function setField(f,v){var r=cur();if(!r)return;if(v==null)delete r.f[f.k];else r.f[f.k]=v;enqueue(r,toSheet(f.k,v));renderList()}
@@ -532,18 +550,26 @@ function putValue(text){
 }
 function back(){
   if(jump){jump=null;prompt(true);return}
-  var a=active(),r=cur(),atStart=true;
-  if(mode==='field'&&r)for(var i=0;i<idx;i++)if(r.f[a[i].k]!=null){atStart=false;break}
-  if(atStart&&prevId&&recs.get(prevId)){
-    var p=recs.get(prevId);prevId=null;curId=p.id;mode='field';idx=Math.max(0,a.length-1);
-    if(p.wagon)st.wagon=p.wagon;renderList();prompt(false);say('Back to wheel '+digits(p.wheel)+'. '+a[idx].sh);return}
+  var a=active();
+  if(mode==='askWagon'&&fixFor){
+    var fr=recs.get(fixFor);fixFor=null;
+    if(prevId&&recs.get(prevId)){
+      var p=recs.get(prevId);prevId=null;curId=p.id;mode='field';idx=Math.max(0,a.length-1);
+      if(p.wagon)st.wagon=p.wagon;renderList();prompt(false);say('Back to wheel '+digits(p.wheel)+'. '+a[idx].sh);return}
+    if(fr){curId=fr.id;mode='field';idx=0;}prompt(true);return}
+  if(mode==='field'&&cur()&&idx<=0){fixFor=curId;mode='askWagon';prompt(true);return}
+  if((mode==='askWheel'||mode==='askWagon')&&prevId&&recs.get(prevId)){
+    var pv=recs.get(prevId);prevId=null;pendingWheel=null;curId=pv.id;mode='field';idx=Math.max(0,a.length-1);
+    if(pv.wagon)st.wagon=pv.wagon;renderList();prompt(false);say('Back to wheel '+digits(pv.wheel)+'. '+a[idx].sh);return}
   if(mode!=='field'){prompt(true);return}
   if(idx>0)idx--;prompt(true);
 }
 function skip(){
   if(mode!=='field'){prompt(true);return}
   if(jump){jump=null;prompt(true);return}
-  idx++;if(idx>=active().length){finishWheel();return}prompt(true);
+  var sa=active();if(sa[idx])skipped[sa[idx].k]=1;
+  var nxt=idx+1;while(nxt<sa.length&&cur()&&cur().f[sa[nxt].k]!=null)nxt++;
+  idx=nxt;if(idx>=sa.length){finishWheel();return}prompt(true);
 }
 function quickSet(f,v,label){setField(f,v);good();msg(f.sh+': '+label,'ok');var a=active();var nx=advance(jump?a.map(function(x){return x.k}).indexOf(f.k):idx);say(label+(nx?'. '+nx:''))}
 
@@ -555,16 +581,18 @@ function handle(text){
   if(/^(repeat|again|say again|what|kya)$/.test(s))return prompt(true);
   if(/^(back|go back|previous|undo|peeche|piche|wapas)$/.test(s))return back();
   if(/^(next wheel|wheel done|done|finish)$/.test(s))return finishWheel();
-  if(/^(new wagon|change wagon)$/.test(s)){pendingWheel=null;mode='askWagon';curId=null;return prompt(true)}
+  if(/^(new wagon|change wagon)$/.test(s)){fixFor=null;pendingWheel=null;mode='askWagon';curId=null;return prompt(true)}
+  if((m=s.match(/^(?:change|correct|galat) (?:wheel|will|whil|veel)(?: number| no)? (.+)$/))){var nn=P.nums(m[1]).join('');return nn?renameWheel(nn):bad()}
   if((m=s.match(/^(?:wheel|will|whil|veel)(?: number| no)? (.+)$/))){var n=P.nums(m[1]).join('');return n?gotoWheel(n):bad()}
   if((m=s.match(/^(?:wagon|wag on|wegan|vagan|waggon)(?: number| no)? (.+)$/)))return setWagon(P.nums(m[1]).join(''));
   if((m=s.match(/^(disc|disk|axle) rejected?(.*)$/))||(m=s.match(/^rejected? (disc|disk|axle)(.*)$/))){
     var r=cur();if(!r){bad();return}var k=m[1]==='axle'?'axleRej':'discRej';
     var reason=raw.replace(/^.*?reject(ed)?\s*(disc|disk|axle)?\s*/i,'').trim();r[k]=reason||'Yes';
-    var o={};o[k]=r[k];enqueue(r,o);bad();msg('Wheel '+r.wheel+': '+m[1]+' rejected — '+r[k]+' (wrong wheel? say “back”, then repeat)','bad');
+    var o={};o[k]=r[k];enqueue(r,o);bad();msg('Wheel '+r.wheel+': '+m[1]+' rejected — '+r[k]+' (wrong wheel? say “back” twice, then repeat)','bad');
     say(m[1]+' rejected, wheel '+digits(r.wheel));renderCur();renderList();return}
   if(/^(not rejected|clear reject(ion)?)$/.test(s)){var r2=cur();if(r2){r2.discRej='';r2.axleRej='';enqueue(r2,{discRej:null,axleRej:null});renderCur();good()}return}
   if(mode==='askWagon'){
+    if(fixFor&&recs.get(fixFor)&&/^(same|ok|okay|yes|haan|next|skip|aage)$/.test(s))return setWagon(recs.get(fixFor).wagon||st.wagon);
     if(/^(same|ok|okay|yes|haan)$/.test(s)&&st.wagon)return setWagon(st.wagon);
     var w=P.nums(raw).join('');if(w)return setWagon(w);bad();return prompt(true);
   }
@@ -617,6 +645,46 @@ function showLimits(){$('limits').textContent='Limits from sheet — wheel dia: 
 function persist(){ls.set('wv_state',{groups:Array.from(st.groups),side:st.side,wagon:st.wagon})}
 function setupChanged(){persist();renderSetup();var r=cur();if(r&&mode==='field')openRec(r,false);else prompt(false)}
 
+/* ---------- speech buffer: wait until the whole value is spoken ---------- */
+var buf='',bufT=null;
+var SIMPLE=/^(stop|stop listening|pause|band karo|repeat|again|say again|kya|back|go back|previous|undo|peeche|piche|wapas|skip|next|next field|pass|aage|age|next wheel|wheel done|done|finish|new wagon|change wagon|nil|nill|null|none|na|clear|delete|erase|hatao|ok|okay|yes|haan|same|theek|theek hai|thik hai|not ok|not okay|not rejected)$/;
+var CANCEL=/^(back|go back|previous|undo|peeche|piche|wapas|repeat|again|clear|hatao|stop|stop listening|pause)$/;
+var CMDARG=/^(change|correct|galat|wheel|will|whil|veel|wagon|wag on|wegan|vagan|waggon|reject|rejected|not rejected|write|text|type|(disc|disk|axle) reject)/;
+function holdMs(){return Math.round((+opt.hold||1.5)*1000)}
+function complete(t){
+  var s=P.prep(t);
+  if(mode==='askWagon'||mode==='askWheel'||CMDARG.test(s))return false;
+  var f=curField(),r=cur();if(!f||!r)return true;
+  if(f.t==='ok')return P.ok(t)!=null;
+  if(f.t==='num'){
+    var L=P.nums(t);if(f.run==='gauge')L=P.gaugeMerge(L);if(!L.length)return false;
+    var a=active(),i=a.map(function(x){return x.k}).indexOf(f.k),left=0;
+    if(i<0)left=1;else for(var j=i;j<a.length&&a[j].run===f.run;j++)left++;
+    if(f.run==='gauge'&&/\.$|point$|dot$/.test(s))return false;
+    return L.length>=left;
+  }
+  var p=P.parts(t,ALIAS),ns=p.filter(function(x){return x.n}),al=p.filter(function(x){return !x.n});
+  if(f.t==='brg')return al.length>=1&&ns.length>=3&&ns[ns.length-1].v.length>=4;
+  if(f.t==='disc'){if(/\b(same|ditto|sem|wahi|vahi)\b/.test(s))return ns.length>=1;var need=(al.length&&al[0].v.length===1&&ns.length&&ns[0].v==='1')?3:2;return al.length>=1&&ns.length>=need}
+  if(f.t==='axle')return al.length>=1&&ns.length>=2&&ns[ns.length-1].v.length>=3;
+  return false;
+}
+function needsMore(t){var f=curField();return !CMDARG.test(P.prep(t))&&mode==='field'&&f&&(f.t==='brg'||f.t==='disc'||f.t==='axle')}
+function commitBuf(){clearTimeout(bufT);bufT=null;var t=buf;buf='';if(t)handle(t)}
+function onSpeech(text){
+  var s=P.prep(text);if(!s)return;
+  if(SIMPLE.test(s)&&!(s==='same'&&curField()&&curField().t==='disc')){
+    if(buf){if(CANCEL.test(s)){clearTimeout(bufT);buf=''}else commitBuf()}
+    handle(text);return;
+  }
+  if(buf&&(CMDARG.test(s)||(CMDARG.test(P.prep(buf))&&!/^[\d.]/.test(s)&&!/^(point|dot)\b/.test(s))))commitBuf();
+  buf=(buf?buf+' ':'')+text.trim();
+  $('heard').innerHTML=esc(buf)+' <span class="p">…</span>';
+  clearTimeout(bufT);
+  if(complete(buf)){bufT=setTimeout(commitBuf,350);return}
+  bufT=setTimeout(commitBuf,holdMs()*(needsMore(buf)?2.5:1));
+}
+
 /* ---------- microphone (Chrome speech recognition) ---------- */
 var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 function micUI(){var b=$('mic');b.classList.toggle('on',want);b.textContent=want?(listening?'LISTENING':'…'):'START';b.setAttribute('aria-label',want?'Stop listening':'Start listening')}
@@ -627,8 +695,8 @@ function startRecog(){
     recog.onstart=function(){listening=true;micUI()};
     recog.onresult=function(e){
       for(var i=e.resultIndex;i<e.results.length;i++){var r=e.results[i];
-        if(r.isFinal){if(speaking)continue;handle(r[0].transcript)}
-        else $('heard').innerHTML='<span class="p">'+esc(r[0].transcript)+'</span>'}
+        if(r.isFinal){if(speaking)continue;onSpeech(r[0].transcript)}
+        else $('heard').innerHTML=(buf?esc(buf)+' ':'')+'<span class="p">'+esc(r[0].transcript)+'</span>'}
     };
     recog.onerror=function(e){
       if(e.error==='not-allowed'||e.error==='service-not-allowed'){want=false;msg('Microphone blocked. Allow mic for this site in Chrome (lock icon → Permissions), then tap START.','bad')}
@@ -665,18 +733,18 @@ $('side').addEventListener('click',function(e){var b=e.target.closest('button');
 $('groups').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;var g=b.dataset.g;if(st.groups.has(g))st.groups.delete(g);else st.groups.add(g);if(!st.groups.size)st.groups.add(g);setupChanged()});
 $('fDays').addEventListener('change',renderList);$('fWag').addEventListener('input',renderList);
 $('refresh').addEventListener('click',function(){status('refreshing…');load(false)});
-$('sSave').addEventListener('click',function(){opt.name=$('sName').value.trim();opt.api=$('sApi').value.trim();opt.read=$('sRead').checked;opt.beep=$('sBeep').checked;ls.set('wv_opt',opt);$('sMsg').textContent='Saved';load(true)});
+$('sSave').addEventListener('click',function(){opt.name=$('sName').value.trim();opt.api=$('sApi').value.trim();opt.read=$('sRead').checked;opt.beep=$('sBeep').checked;opt.hold=+$('sHold').value;ls.set('wv_opt',opt);$('sMsg').textContent='Saved';load(true)});
 
 /* ---------- start ---------- */
 $('today').textContent=new Date().toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
-$('sName').value=opt.name;$('sApi').value=opt.api;$('sRead').checked=!!opt.read;$('sBeep').checked=!!opt.beep;
+$('sName').value=opt.name;$('sApi').value=opt.api;$('sRead').checked=!!opt.read;$('sBeep').checked=!!opt.beep;$('sHold').value=String(opt.hold||1.5);
 if(IN_GAS)$('sApi').closest('label').hidden=true;
 renderSetup();showLimits();
 if(st.wagon)mode='askWheel';
 prompt(false);renderList();status();
 load(true);
 setInterval(function(){if(!queue.length&&document.visibilityState==='visible')load(false)},90000);
-window.__wv={handle:handle,recs:recs,queue:queue,st:st};
+window.__wv={onSpeech:onSpeech,handle:handle,recs:recs,queue:queue,st:st};
 if(!IN_GAS&&'serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(function(){})}
 var deferredInstall=null;
 window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferredInstall=e;$('install').hidden=false});
