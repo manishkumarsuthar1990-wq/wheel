@@ -107,7 +107,7 @@ textarea{width:100%;min-height:90px;margin-top:6px}
   <div class="row">
     <button data-c="back">◀ Back</button><button data-c="skip">Skip ▶</button>
     <button data-c="repeat">Repeat</button><button data-c="next wheel">Next wheel</button>
-    <button data-c="nil">Nil (–)</button>
+    <button data-c="nil">Nil (–)</button><button data-c="new wagon">New wagon</button>
   </div>
   <form class="type" id="typeF"><input id="typeI" autocomplete="off" placeholder="Or type: 944 · wheel 2125 · WI 04 094 · same 007" aria-label="Type a value or command"><button>Enter</button></form>
 </section>
@@ -613,12 +613,12 @@ function spoken(f,v){var s=show(f,v);return f&&f.lim==='jd'&&typeof v==='number'
 /* ---------- flow ---------- */
 function msg(t,cls){var m=$('msg');m.textContent=t;m.className='msg'+(cls?' '+cls:'')}
 function prompt(speak){
-  var r=cur(),f=curField(),w=(r&&r.wagon)||st.wagon;
+  var r=cur(),f=curField(),w=(r&&r.wagon)||(mode==='askWagon'&&!fixFor?'':st.wagon);
   $('where').textContent=(w?'Wagon '+w+' ('+Math.min(4,wagonCount(w))+'/4 wheels)':'No wagon')+(r?' · Wheel '+r.wheel:'')+' · '+(st.side==='AB'?'both sides':'side '+st.side);
   var ask,hint,sp;
   if(mode==='askWheel'&&fixWheel){var fwr=recs.get(fixWheel)||{};ask='Wheel number?';hint='This wheel is now '+(fwr.wheel||'—')+'. Say the correct number, or “same”. “back” again = wagon number';sp='Wheel number'}
   else if(mode==='askWagon'&&fixFor){ask='Wagon number?';hint='For wheel '+((recs.get(fixFor)||{}).wheel||'')+' — now '+((recs.get(fixFor)||{}).wagon||'—')+'. Say the correct number, or “same”. “back” again = previous wheel';sp='Wagon number'}
-  else if(mode==='askWagon'){ask='Wagon number?';hint=pendingWheel?'For wheel '+pendingWheel+'. Say “same” to keep '+(st.wagon||'—'):'Say e.g. “22725”';sp='Wagon number'}
+  else if(mode==='askWagon'){ask='Wagon number?';hint=pendingWheel?'For wheel '+pendingWheel+'. Say “same” to keep '+(st.wagon||'—'):'Say e.g. “22725”'+(st.wagon?' · or “same” to continue wagon '+st.wagon:'');sp='Wagon number'}
   else if(mode==='askWheel'){ask='Wheel number?';hint=suggest?'Say a number, or “OK” for '+suggest:'Say e.g. “2125”';sp=suggest?'Wheel number. OK for '+digits(suggest):'Wheel number'}
   else if(f&&f.t==='disc'){if(dst.k!==f.k){var kk=f.k;bReset(null);dst.k=kk}var dv=r&&r.f[f.k];ask=f.l+' · '+dSub(f.k);hint=(dSoFar()?'So far: '+dSoFar()+'… ':'Company → year → mould no. Or say all at once. ')+(dv!=null?' · now: '+show(f,dv):'');sp=f.sh+(dst.mk?' '+dSubShort():'')}
   else if(f&&f.t==='brg'){if(bst.k!==f.k)bReset(f.k);var bv=r&&r.f[f.k];ask=f.l+' · '+bSub();hint=(bSoFar()?'So far: '+bSoFar()+'… ':'Letter → month → year → serial. Or say all at once. ')+(bv!=null?' · now: '+bv:'');sp=f.sh+(bst.l?' '+bSubShort():'')}
@@ -970,7 +970,6 @@ $('today').textContent=new Date().toLocaleDateString('en-IN',{weekday:'short',da
 $('sName').value=opt.name;$('sApi').value=opt.api;$('sRead').checked=!!opt.read;$('sBeep').checked=!!opt.beep;$('sHold').value=String(opt.hold||1.5);
 if(IN_GAS)$('sApi').closest('label').hidden=true;
 renderSetup();showLimits();
-if(st.wagon)mode='askWheel';
 prompt(false);renderList();status();
 load(true);
 setInterval(function(){if(!queue.length&&document.visibilityState==='visible')load(false)},90000);
