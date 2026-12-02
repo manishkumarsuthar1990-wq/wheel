@@ -114,6 +114,11 @@ textarea{width:100%;min-height:90px;margin-top:6px}
 
 <h2 id="curTitle">Current wheel</h2>
 <div class="scroll"><table class="reg" id="cur"></table></div>
+<div class="bar" id="resetBar" style="margin-top:8px">
+  <button class="btn ghost" id="rstWheel" type="button">Reset this wheel</button>
+  <button class="btn ghost" id="rstWagon" type="button">Reset this wagon</button>
+  <span id="rstAsk" hidden><b id="rstTxt"></b> <button class="btn" id="rstYes" type="button" style="background:#c4161c;border-color:#c4161c">Yes, clear</button> <button class="btn ghost" id="rstNo" type="button">Cancel</button></span>
+</div>
 <p class="note">Tap any cell to re-enter that value.</p>
 
 <h2>Recent wheels</h2>
@@ -134,14 +139,15 @@ textarea{width:100%;min-height:90px;margin-top:6px}
   <div><b>944 940</b> — fills dia A and B together</div>
   <div><b>1601.2 1601 1600.8</b> — all 3 distance readings</div>
   <div><b>519 510 499</b> — journal dia → 144.519 …</div>
-  <div><b>WI 04 094</b> — disc make, year, mould</div>
+  <div><b>WAP · 98 · 158</b> — disc: company, year (98→1998, 01→2001), mould no.</div>
   <div><b>same 007</b> — disc B with A's make &amp; year</div>
-  <div><b>T 3 24 516377</b> — bearing → T-3-24-516377</div>
+  <div><b>T · 3 · 24 · 516377</b> — bearing: letter, month, year, serial (one by one or together)</div>
   <div><b>WAP 2002 R 4057</b> — axle make, year, number</div>
   <div><b>OK / not OK</b> — TPG</div>
   <div><b>axle rejected size low</b> — mark axle rejected</div>
   <div><b>disc rejected</b> — mark disc rejected</div>
   <div><b>not rejected</b> — remove rejection</div>
+  <div><b>NV / not visible</b> — number not visible → NV</div>
   <div><b>nil</b> — enter “–” · <b>clear</b> — empty field</div>
   <div><b>write MV</b> — store text exactly</div>
   <div><b>back · skip · repeat</b></div>
@@ -172,7 +178,7 @@ var P = (function(){
   var ONES={zero:0,oh:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19};
   var TENS={twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
   var MULT={hundred:100,thousand:1000,lakh:100000,lakhs:100000,lac:100000,lacs:100000,crore:10000000};
-  var LET={tea:'t',tee:'t',bee:'b',be:'b',see:'c',sea:'c',dee:'d',gee:'g',jay:'j',kay:'k',el:'l',em:'m',en:'n',pee:'p',are:'r',ar:'r',es:'s',vee:'v',why:'y',ex:'x',zed:'z',zee:'z'};
+  var LET={tea:'t',tee:'t',ti:'t',bee:'b',be:'b',bi:'b',see:'c',sea:'c',dee:'d',gee:'g',jay:'j',kay:'k',el:'l',em:'m',en:'n',pee:'p',are:'r',ar:'r',es:'s',vee:'v',why:'y',ex:'x',zed:'z',zee:'z'};
   var SOUND_DIGIT={'for':'4','to':'2','too':'2','ate':'8','won':'1'};
   var FILL={make:1,year:1,mould:1,mold:1,number:1,no:1,side:1,disc:1,disk:1,bearing:1,axle:1,is:1,the:1,dash:1,hyphen:1,serial:1};
   var BUILTIN_ALIAS={wap:'WAP',wapp:'WAP',wab:'WAP',web:'WAP',vaap:'WAP',vap:'WAP',wop:'WAP',whap:'WAP',wi:'WI',we:'WI',rwf:'RWF'};
@@ -296,6 +302,40 @@ var P = (function(){
     r.no=pad3(r.no);
     return r;
   }
+
+  /* step-by-step disc: company → year (4 digits; 98→1998, 01→2001) → mould no. (3 digits) */
+  function fixYear(v){v=String(v);var n=+v;if(v.length<=2)return String(n>=50?1900+n:2000+n);return v}
+  function discStep(cur,text,alias,partner){
+    var r={mk:cur.mk||'',yr:cur.yr||'',mo:cur.mo||''},err=null,s=prep(text);
+    if(SAME.test(s)){
+      if(!partner||typeof partner!=='object'||partner.raw||!partner.make)err='Other side disc not entered – say the company';
+      else{r.mk=partner.make;r.yr=partner.yr?fixYear(partner.yr):''}
+      text=String(text).replace(/\b(same|ditto|sem|wahi|vahi|saim)\b/gi,' ');
+    }
+    var tk=err?[]:parts(text,alias);
+    for(var i=0;i<tk.length&&!err;i++){
+      var x=tk[i],v=x.v;
+      if(!r.mk){
+        if(x.n){err='Say the company first – WAP, WI…';break}
+        r.mk=v;
+        if(v.length===1&&tk[i+1]&&tk[i+1].n&&tk[i+1].v==='1'&&(!tk[i+2]||tk[i+2].n)){r.mk=v+'I';i++}   // W1 → WI
+        continue;
+      }
+      if(!x.n){if(!r.yr&&!r.mo)r.mk+=v;continue}
+      if(!r.yr){
+        if((v==='19'||v==='20')&&tk[i+1]&&tk[i+1].n&&tk[i+1].v.length<=2){r.yr=v+('0'+tk[i+1].v).slice(-2);i++;continue}
+        if(v.length===4){if(+v<1950||+v>2099){err='Year should be like 98, 01 or 2001';break}r.yr=v;continue}
+        if(v.length<=2){r.yr=fixYear(v);continue}
+        if(v.length===7&&/^(19|20)/.test(v)){r.yr=v.slice(0,4);r.mo=v.slice(4);continue}
+        if(v.length===5){r.yr=fixYear(v.slice(0,2));r.mo=v.slice(2);continue}
+        err='Year should be 2 or 4 digits';break;
+      }
+      r.mo+=v;
+    }
+    if(!err&&r.mo.length>3){err='Mould no. must be 3 digits – say it again';r.mo=''}
+    var done=!!(r.mk&&r.yr&&r.mo&&!/^0+$/.test(r.mo));
+    return {mk:r.mk,yr:r.yr,mo:r.mo,err:err,done:done,full:done&&r.mo.length===3};
+  }
   function discComplete(t,alias){
     if(endsOpen(t))return false;
     var d=discParts(t,alias),ns=d.ns,last=ns[ns.length-1]||'';
@@ -339,6 +379,35 @@ var P = (function(){
     return sl>=6?'full':(sl===5?'maybe':'partial');
   }
   function brgComplete(t,alias){return brgState(t,alias)==='full'}
+  /* step-by-step bearing: letter → month (1-12) → year (2 digits) → serial (5-6 digits)
+     cur = {l,m,y,s} already collected; returns updated parts + error/done */
+  function brgStep(cur,text,alias){
+    var r={l:cur.l||'',m:cur.m||'',y:cur.y||'',s:cur.s||''},err=null;
+    var tk=parts(text,alias);
+    for(var i=0;i<tk.length&&!err;i++){
+      var x=tk[i],v=x.v;
+      if(!r.l){ if(x.n){err='Say the letter first – T or B';break} r.l=v.charAt(0).toUpperCase(); continue }
+      if(!x.n){ if(!r.m||!r.y){err=(!r.m?'Month':'Year')+' should be a number';break} continue }
+      if(!r.m){
+        if(v.length<=2){ if(+v<1||+v>12){err='Month must be 1 to 12';break} r.m=String(+v); continue }
+        var sp=splitBearingDigits(v);
+        if(sp){r.m=sp[0];r.y=sp[1];r.s=sp[2];continue}
+        if(v.length===3||v.length===4){var mm=v.length===3?v.charAt(0):v.slice(0,2);
+          if(+mm>=1&&+mm<=12&&mm.charAt(0)!=='0'){r.m=mm;r.y=v.slice(-2);continue}}
+        err='Month must be 1 to 12';break;
+      }
+      if(!r.y){
+        if(v.length<=2){r.y=('0'+v).slice(-2);continue}
+        if(v.length>=7&&v.length<=8){r.y=v.slice(0,2);r.s=v.slice(2);continue}
+        err='Year must be 2 digits';break;
+      }
+      r.s+=v;
+    }
+    if(!err&&r.s.length>6){err='Serial must be 5 or 6 digits – say it again';r.s=''}
+    var done=!!(r.l&&r.m&&r.y&&r.s.length>=5);
+    return {l:r.l,m:r.m,y:r.y,s:r.s,err:err,done:done,full:done&&r.s.length===6};
+  }
+
   function axleParts(t,alias){
     var p=parts(t,alias),make='',yr='',rest=[];
     p.forEach(function(x){
@@ -378,7 +447,7 @@ var P = (function(){
     });
     return o;
   }
-  return {endsOpen:endsOpen,prep:prep,toks:toks,nums:nums,parts:parts,disc:disc,discComplete:discComplete,brg:brg,brgComplete:brgComplete,brgState:brgState,axle:axle,axleComplete:axleComplete,ok:ok,numFor:numFor,gaugeMerge:gaugeMerge};
+  return {endsOpen:endsOpen,prep:prep,toks:toks,nums:nums,parts:parts,disc:disc,discComplete:discComplete,brg:brg,brgComplete:brgComplete,brgState:brgState,brgStep:brgStep,discStep:discStep,fixYear:fixYear,pad3:pad3,axle:axle,axleComplete:axleComplete,ok:ok,numFor:numFor,gaugeMerge:gaugeMerge};
 })();
 </script>
 <script>
@@ -390,10 +459,10 @@ var FIELDS=[
  {k:'g1',g:'gauge',s:'W',l:'Wheel distance · reading 1',sh:'Distance 1',t:'num',run:'gauge',lim:'gauge'},
  {k:'g2',g:'gauge',s:'W',l:'Wheel distance · reading 2',sh:'Distance 2',t:'num',run:'gauge',lim:'gauge'},
  {k:'g3',g:'gauge',s:'W',l:'Wheel distance · reading 3',sh:'Distance 3',t:'num',run:'gauge',lim:'gauge'},
- {k:'discA',g:'disc',s:'A',l:'Disc · Side A',sh:'Disc A',t:'disc',h:'Make, year, mould no. — e.g. “WI 04 094”'},
- {k:'discB',g:'disc',s:'B',l:'Disc · Side B',sh:'Disc B',t:'disc',h:'“same 018” copies make & year from side A'},
- {k:'brgA',g:'brg',s:'A',l:'Bearing no. · Side A',sh:'Bearing A',t:'brg',h:'e.g. “T 3 24 516377”'},
- {k:'brgB',g:'brg',s:'B',l:'Bearing no. · Side B',sh:'Bearing B',t:'brg',h:'e.g. “B 8 19 219420”'},
+ {k:'discA',g:'disc',s:'A',l:'Disc A',sh:'Disc A',t:'disc'},
+ {k:'discB',g:'disc',s:'B',l:'Disc B',sh:'Disc B',t:'disc'},
+ {k:'brgA',g:'brg',s:'A',l:'Bearing A',sh:'Bearing A',t:'brg'},
+ {k:'brgB',g:'brg',s:'B',l:'Bearing B',sh:'Bearing B',t:'brg'},
  {k:'axle',g:'axle',s:'W',l:'Axle particulars',sh:'Axle',t:'axle',h:'Make, year, number — e.g. “WAP 2002 R 4057”'},
  {k:'jA1',g:'jd',s:'A',l:'Journal dia A · reading 1',sh:'Journal A 1',t:'num',run:'jA',lim:'jd',h:'Say the 3 digits after 144. — e.g. “519”'},
  {k:'jA2',g:'jd',s:'A',l:'Journal dia A · reading 2',sh:'Journal A 2',t:'num',run:'jA',lim:'jd'},
@@ -418,7 +487,18 @@ var LIM={dia:[0,1000],gauge:[1599,1602],jd:[144.539,144.564]}, ALIAS={};
 var opt=Object.assign({read:true,beep:true,name:'',api:'',hold:1.5},ls.get('wv_opt',{}));
 var st=Object.assign({groups:PRESET.before.slice(),side:'AB',wagon:''},ls.get('wv_state',{}));
 st.groups=new Set(st.groups);
-var skipped={},mode='askWagon',curId=null,idx=0,jump=null,pendingWheel=null,suggest=null,prevId=null,fixFor=null;
+var bst={k:null,l:'',m:'',y:'',s:''};
+function bReset(k){bst={k:k||null,l:'',m:'',y:'',s:''};dst={k:k||null,mk:'',yr:'',mo:''}}
+var dst={k:null,mk:'',yr:'',mo:''};
+function dSub(k){return !dst.mk?'company'+(k==='discB'?' (or say same)':' (WAP, WI, RAF…)'):!dst.yr?'year (e.g. 98 or 2001)':'mould no. (3 digits)'}
+function dSubShort(){return !dst.mk?'company':!dst.yr?'year':'mould'}
+function dSoFar(){return [dst.mk,dst.yr].filter(Boolean).join('-')+(dst.mo?', '+dst.mo:'')}
+function dPartner(f){var r=cur();if(!r)return null;var p=r.f[f.k==='discA'?'discB':'discA'];return (p&&typeof p==='object'&&!p.raw)?p:null}
+function dCur(f){return dst.k===f.k?dst:{mk:'',yr:'',mo:''}}
+function bSub(){return !bst.l?'letter (T / B)':!bst.m?'month (1–12)':!bst.y?'year (2 digits)':'serial no. (5–6 digits)'}
+function bSubShort(){return !bst.l?'letter':!bst.m?'month':!bst.y?'year':'serial'}
+function bSoFar(){return [bst.l,bst.m,bst.y,bst.s].filter(Boolean).join('-')}
+var fixWheel=null,skipped={},mode='askWagon',curId=null,idx=0,jump=null,pendingWheel=null,suggest=null,prevId=null,fixFor=null;
 var recs=new Map();
 var queue=ls.get('wv_queue',[]);
 var speaking=false,listening=false,want=false,recog=null,actx=null,wakeLock=null,online=false;
@@ -536,9 +616,12 @@ function prompt(speak){
   var r=cur(),f=curField(),w=(r&&r.wagon)||st.wagon;
   $('where').textContent=(w?'Wagon '+w+' ('+Math.min(4,wagonCount(w))+'/4 wheels)':'No wagon')+(r?' · Wheel '+r.wheel:'')+' · '+(st.side==='AB'?'both sides':'side '+st.side);
   var ask,hint,sp;
-  if(mode==='askWagon'&&fixFor){ask='Wagon number?';hint='For wheel '+((recs.get(fixFor)||{}).wheel||'')+' — now '+((recs.get(fixFor)||{}).wagon||'—')+'. Say the correct number, or “same”. “back” again = previous wheel';sp='Wagon number'}
+  if(mode==='askWheel'&&fixWheel){var fwr=recs.get(fixWheel)||{};ask='Wheel number?';hint='This wheel is now '+(fwr.wheel||'—')+'. Say the correct number, or “same”. “back” again = wagon number';sp='Wheel number'}
+  else if(mode==='askWagon'&&fixFor){ask='Wagon number?';hint='For wheel '+((recs.get(fixFor)||{}).wheel||'')+' — now '+((recs.get(fixFor)||{}).wagon||'—')+'. Say the correct number, or “same”. “back” again = previous wheel';sp='Wagon number'}
   else if(mode==='askWagon'){ask='Wagon number?';hint=pendingWheel?'For wheel '+pendingWheel+'. Say “same” to keep '+(st.wagon||'—'):'Say e.g. “22725”';sp='Wagon number'}
   else if(mode==='askWheel'){ask='Wheel number?';hint=suggest?'Say a number, or “OK” for '+suggest:'Say e.g. “2125”';sp=suggest?'Wheel number. OK for '+digits(suggest):'Wheel number'}
+  else if(f&&f.t==='disc'){if(dst.k!==f.k){var kk=f.k;bReset(null);dst.k=kk}var dv=r&&r.f[f.k];ask=f.l+' · '+dSub(f.k);hint=(dSoFar()?'So far: '+dSoFar()+'… ':'Company → year → mould no. Or say all at once. ')+(dv!=null?' · now: '+show(f,dv):'');sp=f.sh+(dst.mk?' '+dSubShort():'')}
+  else if(f&&f.t==='brg'){if(bst.k!==f.k)bReset(f.k);var bv=r&&r.f[f.k];ask=f.l+' · '+bSub();hint=(bSoFar()?'So far: '+bSoFar()+'… ':'Letter → month → year → serial. Or say all at once. ')+(bv!=null?' · now: '+bv:'');sp=f.sh+(bst.l?' '+bSubShort():'')}
   else if(f){var v=r&&r.f[f.k];ask=f.l;hint=(f.h||'')+(v!=null?' · now: '+show(f,v):'');sp=f.sh}
   else{ask='Wheel complete';hint='Say “next wheel” or “wheel 2126”';sp=''}
   $('ask').textContent=ask;$('hint').textContent=hint;
@@ -548,7 +631,7 @@ function prompt(speak){
 function findWheel(n){var best=null,lim=Date.now()-150*864e5;recs.forEach(function(r){if(r.wheel===n&&r.created>lim&&(!best||r.created>best.created))best=r});return best}
 function wagonCount(w){var c=0,lim=Date.now()-45*864e5;recs.forEach(function(r){if(r.wagon===w&&r.created>lim)c++});return c}
 function openRec(r,speak){
-  curId=r.id;jump=null;mode='field';skipped={};
+  curId=r.id;jump=null;mode='field';skipped={};bReset(null);
   var a=active(),p=-1;for(var i=0;i<a.length;i++)if(r.f[a[i].k]==null){p=i;break}
   idx=p<0?a.length:p;if(r.wagon)st.wagon=r.wagon;
   renderList();prompt(false);
@@ -561,16 +644,17 @@ function createWheel(n){
   openRec(recs.get(id),true);good();
 }
 function gotoWheel(n){
-  fixFor=null;n=String(n).replace(/\D/g,'');if(!n){bad();return}
+  fixFor=null;fixWheel=null;n=String(n).replace(/\D/g,'');if(!n){bad();return}
   var r=findWheel(n);if(r){openRec(r,true);good();return}
   if(!st.wagon||wagonCount(st.wagon)>=4){pendingWheel=n;mode='askWagon';curId=null;prompt(true);return}
   createWheel(n);
 }
 function renameWheel(n){
   var r=cur();if(!r){bad();msg('Open the wrong wheel first (tap it in Recent wheels), then say “change wheel …”','bad');return}
-  var other=findWheel(n);if(other&&other.id!==r.id){bad();msg('Wheel '+n+' already exists — not changed','bad');say('Wheel '+digits(n)+' already exists');return}
+  if(n===r.wheel){good();return true}
+  var other=findWheel(n);if(other&&other.id!==r.id){bad();msg('Wheel '+n+' already exists — not changed','bad');say('Wheel '+digits(n)+' already exists');return false}
   var old=r.wheel;r.wheel=n;enqueue(r,{wheel:n});good();renderList();
-  msg('Wheel number changed '+old+' → '+n,'ok');prompt(false);say('Wheel number changed to '+digits(n));
+  msg('Wheel number changed '+old+' → '+n,'ok');prompt(false);say('Wheel number changed to '+digits(n));return true;
 }
 function setWagon(w){
   w=String(w).replace(/\D/g,'');if(!w){bad();return}
@@ -586,7 +670,7 @@ function setWagon(w){
   prompt(true);
 }
 function advance(fromIdx){
-  var wasJump=!!jump;jump=null;var r=cur(),a=active(),i=fromIdx+1;
+  var wasJump=!!jump;jump=null;bReset(null);var r=cur(),a=active(),i=fromIdx+1;
   while(i<a.length&&(r.f[a[i].k]!=null||skipped[a[i].k]))i++;
   if(i>=a.length){i=a.length;for(var j=0;j<a.length;j++)if(r.f[a[j].k]==null&&!skipped[a[j].k]){i=j;break}}
   idx=i;if(idx>=a.length){if(wasJump){prompt(false);return 'wheel complete'}finishWheel();return ''}
@@ -630,8 +714,22 @@ function putValue(text){
     return;
   }
   var val=null;
-  if(f.t==='disc'){var pk=f.k==='discA'?'discB':'discA',partner=r.f[pk];if(typeof partner!=='object')partner=(f.k==='discB'?null:st.lastDisc);val=P.disc(text,partner,ALIAS);if(val&&!val.raw)st.lastDisc={make:val.make,yr:val.yr}}
-  else if(f.t==='brg')val=P.brg(text,ALIAS);
+  if(f.t==='disc'){
+    if(dst.k!==f.k){bReset(null);dst.k=f.k}
+    var dr=P.discStep(dst,text,ALIAS,dPartner(f));
+    dst.mk=dr.mk;dst.yr=dr.yr;dst.mo=dr.mo;
+    if(dr.err){bad();msg(dr.err,'bad');prompt(false);say(dr.err);return}
+    if(!dr.done){good();msg('Disc so far: '+dSoFar()+'…','ok');prompt(false);say(dSubShort());return}
+    val={make:dr.mk,yr:dr.yr,no:P.pad3(dr.mo)};bReset(null);
+  }
+  else if(f.t==='brg'){
+    if(bst.k!==f.k)bReset(f.k);
+    var br=P.brgStep(bst,text,ALIAS);
+    bst.l=br.l;bst.m=br.m;bst.y=br.y;bst.s=br.s;
+    if(br.err){bad();msg(br.err,'bad');prompt(false);say(br.err);return}
+    if(!br.done){good();msg('Bearing so far: '+bSoFar()+'…','ok');prompt(false);say(bst.s?'serial, continue':bSubShort());return}
+    val=[br.l,br.m,br.y,br.s].join('-');bReset(null);
+  }
   else if(f.t==='axle')val=P.axle(text,ALIAS);
   else if(f.t==='ok')val=P.ok(text);
   if(val==null){bad();msg('Could not read that — say it again, or type it','bad');return}
@@ -640,6 +738,9 @@ function putValue(text){
   say(spoken(f,val)+(nx?'. '+nx:''));
 }
 function back(){
+  var bf=curField();
+  if(bf&&bf.t==='disc'&&dst.k===bf.k&&(dst.mk||dst.yr||dst.mo)){if(dst.mo)dst.mo='';else if(dst.yr)dst.yr='';else dst.mk='';prompt(true);return}
+  if(bf&&bf.t==='brg'&&bst.k===bf.k&&(bst.l||bst.m||bst.y||bst.s)){if(bst.s)bst.s='';else if(bst.y)bst.y='';else if(bst.m)bst.m='';else bst.l='';prompt(true);return}
   if(jump){jump=null;prompt(true);return}
   var a=active();
   if(mode==='askWagon'&&fixFor){
@@ -648,7 +749,8 @@ function back(){
       var p=recs.get(prevId);prevId=null;curId=p.id;mode='field';idx=Math.max(0,a.length-1);
       if(p.wagon)st.wagon=p.wagon;renderList();prompt(false);say('Back to wheel '+digits(p.wheel)+'. '+a[idx].sh);return}
     if(fr){curId=fr.id;mode='field';idx=0;}prompt(true);return}
-  if(mode==='field'&&cur()&&idx<=0){fixFor=curId;mode='askWagon';prompt(true);return}
+  if(mode==='askWheel'&&fixWheel){fixFor=fixWheel;fixWheel=null;mode='askWagon';prompt(true);return}
+  if(mode==='field'&&cur()&&idx<=0){fixWheel=curId;mode='askWheel';prompt(true);return}
   if((mode==='askWheel'||mode==='askWagon')&&prevId&&recs.get(prevId)){
     var pv=recs.get(prevId);prevId=null;pendingWheel=null;curId=pv.id;mode='field';idx=Math.max(0,a.length-1);
     if(pv.wagon)st.wagon=pv.wagon;renderList();prompt(false);say('Back to wheel '+digits(pv.wheel)+'. '+a[idx].sh);return}
@@ -656,6 +758,7 @@ function back(){
   if(idx>0)idx--;prompt(true);
 }
 function skip(){
+  bReset(null);
   if(mode!=='field'){prompt(true);return}
   if(jump){jump=null;prompt(true);return}
   var sa=active();if(sa[idx])skipped[sa[idx].k]=1;
@@ -672,7 +775,7 @@ function handle(text){
   if(/^(repeat|again|say again|what|kya)$/.test(s))return prompt(true);
   if(/^(back|go back|previous|undo|peeche|piche|wapas)$/.test(s))return back();
   if(/^(next wheel|wheel done|done|finish)$/.test(s))return finishWheel();
-  if(/^(new wagon|change wagon)$/.test(s)){fixFor=null;pendingWheel=null;mode='askWagon';curId=null;return prompt(true)}
+  if(/^(new wagon|change wagon)$/.test(s)){fixFor=null;fixWheel=null;pendingWheel=null;mode='askWagon';curId=null;return prompt(true)}
   if((m=s.match(/^(?:change|correct|galat) (?:wheel|will|whil|veel)(?: number| no)? (.+)$/))){var nn=P.nums(m[1]).join('');return nn?renameWheel(nn):bad()}
   if((m=s.match(/^(?:wheel|will|whil|veel)(?: number| no)? (.+)$/))){var n=P.nums(m[1]).join('');return n?gotoWheel(n):bad()}
   if((m=s.match(/^(?:wagon|wag on|wegan|vagan|waggon)(?: number| no)? (.+)$/)))return setWagon(P.nums(m[1]).join(''));
@@ -687,6 +790,14 @@ function handle(text){
     if(/^(same|ok|okay|yes|haan)$/.test(s)&&st.wagon)return setWagon(st.wagon);
     var w=P.nums(raw).join('');if(w)return setWagon(w);bad();return prompt(true);
   }
+  if(mode==='askWheel'&&fixWheel&&recs.get(fixWheel)){
+    var fw=recs.get(fixWheel);
+    if(/^(same|ok|okay|yes|haan|next|skip|aage|theek)$/.test(s)){fixWheel=null;openRec(fw,false);say('Wheel '+digits(fw.wheel)+'. '+((curField()||{}).sh||''));return}
+    var nw=P.nums(raw).join('');if(!nw){bad();return prompt(true)}
+    curId=fw.id;var okRename=renameWheel(nw);fixWheel=null;
+    if(okRename){openRec(recs.get(curId),false);msg('Wheel number changed to '+nw,'ok')}else{openRec(fw,false)}
+    return;
+  }
   if(mode==='askWheel'){
     if(/^(ok|okay|yes|next|haan|theek)$/.test(s)&&suggest)return gotoWheel(suggest);
     var wn=P.nums(raw).join('');if(wn)return gotoWheel(wn);bad();return prompt(true);
@@ -694,7 +805,8 @@ function handle(text){
   var f=curField();
   if(/^(skip|next|next field|pass|aage|age)$/.test(s))return skip();
   if(!f){prompt(true);return}
-  if(/^(clear|delete|erase|hatao)$/.test(s)){setField(f,null);msg(f.sh+' cleared');good();return prompt(false)}
+  if(/^(clear|delete|erase|hatao)$/.test(s)){bReset(null);setField(f,null);msg(f.sh+' cleared');good();return prompt(false)}
+  if(/^(nv|n v|en v|en vee|envy|nvee|not visible|no visible|not visual|nahi dikh raha|nahin dikh raha|dikh nahi raha)$/.test(s)){bReset(null);return quickSet(f,'NV','not visible')}
   if(/^(nil|nill|null|none|dash|na|n a|not applicable|kuch nahi)$/.test(s))return quickSet(f,'–','nil');
   if((m=raw.match(/^\s*(write|text|type)\s+(.+)$/i)))return quickSet(f,m[2].trim().toUpperCase(),m[2].trim());
   if(f.t!=='ok'&&/^(ok|okay|yes|haan)$/.test(s))return prompt(true);
@@ -704,6 +816,8 @@ function handle(text){
 /* ---------- rendering ---------- */
 function cell(k,cls){
   var f=FK[k],r=cur(),v=r?r.f[k]:null,c=curField();
+  if(c&&c.k===k&&f.t==='disc'&&dst.k===k&&dSoFar())return '<td class="f cur" data-k="'+k+'">'+esc(dSoFar())+'…</td>';
+  if(c&&c.k===k&&f.t==='brg'&&bst.k===k&&bSoFar())return '<td class="f cur" data-k="'+k+'">'+esc(bSoFar())+'…</td>';
   return '<td class="f '+(cls||'')+(c&&c.k===k?' cur':'')+(isOut(f,v)?' out':'')+(v==null?' empty':'')+'" data-k="'+k+'">'+(v==null?'·':esc(show(f,v)))+'</td>';
 }
 function renderCur(){
@@ -738,7 +852,7 @@ function setupChanged(){persist();renderSetup();var r=cur();if(r&&mode==='field'
 
 /* ---------- speech buffer: wait until the whole value is spoken ---------- */
 var buf='',bufT=null;
-var SIMPLE=/^(stop|stop listening|pause|band karo|repeat|again|say again|kya|back|go back|previous|undo|peeche|piche|wapas|skip|next|next field|pass|aage|age|next wheel|wheel done|done|finish|new wagon|change wagon|nil|nill|null|none|na|clear|delete|erase|hatao|ok|okay|yes|haan|same|theek|theek hai|thik hai|not ok|not okay|not rejected)$/;
+var SIMPLE=/^(nv|n v|en v|en vee|envy|nvee|not visible|no visible|not visual|nahi dikh raha|nahin dikh raha|dikh nahi raha|stop|stop listening|pause|band karo|repeat|again|say again|kya|back|go back|previous|undo|peeche|piche|wapas|skip|next|next field|pass|aage|age|next wheel|wheel done|done|finish|new wagon|change wagon|nil|nill|null|none|na|clear|delete|erase|hatao|ok|okay|yes|haan|same|theek|theek hai|thik hai|not ok|not okay|not rejected)$/;
 var CANCEL=/^(back|go back|previous|undo|peeche|piche|wapas|repeat|again|clear|hatao|stop|stop listening|pause)$/;
 var CMDARG=/^(change|correct|galat|wheel|will|whil|veel|wagon|wag on|wegan|vagan|waggon|reject|rejected|not rejected|write|text|type|(disc|disk|axle) reject)/;
 function holdMs(){return Math.round((+opt.hold||1.5)*1000)}
@@ -755,12 +869,12 @@ function complete(t){
     if(f.run==='gauge'&&/\.$|point$|dot$/.test(s))return false;
     return L.length>=left;
   }
-  if(f.t==='brg')return P.brgComplete(t,ALIAS);
-  if(f.t==='disc')return P.discComplete(t,ALIAS);
+  if(f.t==='brg'){var st0=bst.k===f.k?bst:{l:'',m:'',y:'',s:''};var br=P.brgStep(st0,t,ALIAS);if(br.err||br.full)return true;if(br.done)return false;if(br.s)return false;return (br.l!==st0.l||br.m!==st0.m||br.y!==st0.y)}
+  if(f.t==='disc'){var d0=dCur(f),dq=P.discStep(d0,t,ALIAS,dPartner(f));if(dq.err||dq.full)return true;if(dq.done)return false;if(dq.mo)return false;return (dq.mk!==d0.mk||dq.yr!==d0.yr)}
   if(f.t==='axle')return P.axleComplete(t,ALIAS);
   return false;
 }
-function needsMore(t){var f=curField();if(CMDARG.test(P.prep(t))||mode!=='field'||!f)return false;if(f.t==='brg')return P.brgState(t,ALIAS)==='partial';return f.t==='disc'||f.t==='axle'}
+function needsMore(t){var f=curField();if(CMDARG.test(P.prep(t))||mode!=='field'||!f)return false;if(f.t==='brg'){var b0=bst.k===f.k?bst:{l:'',m:'',y:'',s:''},bq=P.brgStep(b0,t,ALIAS);return !bq.err&&!bq.done&&!!bq.s}if(f.t==='disc'){var dq2=P.discStep(dCur(f),t,ALIAS,dPartner(f));return !dq2.err&&!dq2.done&&!!dq2.mo}return f.t==='axle'}
 function commitBuf(){clearTimeout(bufT);bufT=null;var t=buf;buf='';if(t)handle(t)}
 function onSpeech(text){
   var s=P.prep(text);if(!s)return;
@@ -770,7 +884,8 @@ function onSpeech(text){
   }
   if(buf&&(CMDARG.test(s)||(CMDARG.test(P.prep(buf))&&!/^[\d.]/.test(s)&&!/^(point|dot)\b/.test(s))))commitBuf();
   var cf=curField();
-  if(buf&&cf&&cf.t==='brg'&&P.brgState(buf,ALIAS)==='maybe'&&/^[a-z]/.test(s))commitBuf();
+  if(buf&&cf&&cf.t==='disc'&&P.discStep(dCur(cf),buf,ALIAS,dPartner(cf)).done&&/^[a-z]/.test(s))commitBuf();
+  if(buf&&cf&&cf.t==='brg'&&P.brgStep(bst.k===cf.k?bst:{l:'',m:'',y:'',s:''},buf,ALIAS).done&&/^[a-z]/.test(s))commitBuf();
   buf=(buf?buf+' ':'')+text.trim();
   $('heard').innerHTML=esc(buf)+' <span class="p">…</span>';
   clearTimeout(bufT);
@@ -816,10 +931,32 @@ $('mic').addEventListener('click',function(){
 });
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&want){wake();if(!listening)startRecog()}});
 
+/* ---------- reset ---------- */
+var CLEAR_KEYS=['diaA','diaB','g1','g2','g3','discA','discB','brgA','brgB','axleMY','axleNo','jA1','jA2','jA3','jB1','jB2','jB3','tpgA','tpgB','discRej','axleRej'];
+var rstWhat=null;
+function clearRec(r){r.f={};r.discRej='';r.axleRej='';var set={};CLEAR_KEYS.forEach(function(k){set[k]=null});enqueue(r,set)}
+function wagonRecs(w){var L=[],lim=Date.now()-45*864e5;recs.forEach(function(x){if(x.wagon===w&&x.created>lim)L.push(x)});return L.sort(function(a,b){return (+a.wheel)-(+b.wheel)})}
+function askReset(what){
+  var r=cur();if(!r){msg('Open a wheel first (say “wheel 2125” or tap it in Recent wheels)','bad');return}
+  rstWhat=what;
+  $('rstTxt').textContent=what==='wheel'?'Clear ALL readings of wheel '+r.wheel+'?':'Clear ALL readings of the '+wagonRecs(r.wagon).length+' wheels of wagon '+(r.wagon||'—')+'?';
+  $('rstAsk').hidden=false;$('rstWheel').hidden=true;$('rstWagon').hidden=true;
+}
+function closeReset(){rstWhat=null;$('rstAsk').hidden=true;$('rstWheel').hidden=false;$('rstWagon').hidden=false}
+$('rstWheel').addEventListener('click',function(){initAudio();askReset('wheel')});
+$('rstWagon').addEventListener('click',function(){initAudio();askReset('wagon')});
+$('rstNo').addEventListener('click',closeReset);
+$('rstYes').addEventListener('click',function(){
+  var r=cur();if(!r){closeReset();return}
+  if(rstWhat==='wheel'){clearRec(r);bReset(null);openRec(r,false);msg('Wheel '+r.wheel+' cleared — start again','ok')}
+  else{var L=wagonRecs(r.wagon);L.forEach(clearRec);bReset(null);openRec(L[0]||r,false);msg('Wagon '+r.wagon+' cleared ('+L.length+' wheels) — start again from wheel '+(L[0]||r).wheel,'ok')}
+  closeReset();done();renderList();say('Cleared. '+((curField()||{}).sh||''));
+});
+
 /* ---------- events ---------- */
 document.querySelector('.row').addEventListener('click',function(e){var b=e.target.closest('button');if(b){initAudio();handle(b.dataset.c)}});
 $('typeF').addEventListener('submit',function(e){e.preventDefault();initAudio();var v=$('typeI').value;$('typeI').value='';handle(v)});
-$('cur').addEventListener('click',function(e){var td=e.target.closest('td[data-k]');if(!td||!cur())return;jump=td.dataset.k;mode='field';prompt(true);$('typeI').focus()});
+$('cur').addEventListener('click',function(e){var td=e.target.closest('td[data-k]');if(!td||!cur())return;jump=td.dataset.k;mode='field';bReset(null);prompt(true);$('typeI').focus()});
 $('list').addEventListener('click',function(e){var tr=e.target.closest('tr[data-id]');if(tr&&recs.get(tr.dataset.id))openRec(recs.get(tr.dataset.id),false)});
 $('stage').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;st.groups=new Set(PRESET[b.dataset.p]);setupChanged()});
 $('side').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;st.side=b.dataset.s;setupChanged()});
